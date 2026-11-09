@@ -1,0 +1,41 @@
+# Two-node NCCL smoke test on DGX Sparks. The two jobs are scheduled independently.
+# Submit from the directory holding these files (e.g. chtc/ synced to the access point);
+# the scripts are sent with the job, so any METL image works.
+# 1. Submit node 0; it hosts the rendezvous and waits up to an hour for node 1:
+#      condor_submit nccl_smoke_test.sub node_rank=0
+# 2. Once it runs, read node 0's address from its .out file ("Start node 1 with: ..."),
+#    which is streamed back while the job runs:
+#      condor_submit nccl_smoke_test.sub node_rank=1 master_addr=<host>
+# Use the same master_port for both. Pass image=<repo>:<tag> to use another image; the
+# execute node pulls its aarch64 variant.
+# The Sparks run containers with Docker, whose default private NAT network hides each
+# container from the other node; host networking exposes the rendezvous and NCCL ports.
+
+universe = docker
+if !defined image
+    image = iaross/multimetl:compat-test
+endif
+docker_image = $(image)
+docker_network_type = host
+
+executable = nccl_smoke_test.sh
+arguments = $(node_rank) $(master_port:29500) $(master_addr:none)
+
+should_transfer_files = YES
+transfer_input_files = nccl_smoke_test.py
+when_to_transfer_output = ON_EXIT
+stream_output = true
+stream_error = true
+
+request_disk = 4GB
+request_memory = 8GB
+request_cpus = 4
+request_gpus = 1
+
+requirements = (Arch == "aarch64")
+
+output = nccl_smoke_$(node_rank)_$(Cluster).out
+error = nccl_smoke_$(node_rank)_$(Cluster).err
+log = nccl_smoke.log
+
+queue

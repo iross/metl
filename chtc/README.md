@@ -12,6 +12,9 @@ checkout, so each image corresponds to one git commit.
 | `pretrain_global.sh` | pretrain METL-Global on `processed-global.tar.gz` |
 | `finetune.sh` | finetune the bundled avGFP model on the bundled avGFP DMS data |
 | `pretrain_local.sub` | example HTCondor submit file for `pretrain_local.sh` |
+| `nccl_smoke_test.py` | checks that torchrun workers on two machines can all_reduce, and measures bandwidth |
+| `nccl_smoke_test.sh` | runs `nccl_smoke_test.py` as one node of a two-node torchrun job |
+| `nccl_smoke_test.sub` | submit file for the two-node smoke test on DGX Sparks (aarch64) |
 
 The image ships the repository at `/workspace/metl`. The scripts run in the job sandbox, link
 `data/` from the image, and write logs and checkpoints to `./output`, which HTCondor transfers
@@ -51,12 +54,47 @@ On an access point, convert the pushed image and copy it to OSDF:
 apptainer build metl-"${sha}".sif docker://<registry>/metl:"${sha}"
 ```
 
+`apptainer build` fetches the image for the access point's architecture. For DGX Sparks
+(aarch64) on an x86_64 access point, ask for the arm64 image explicitly:
+
+```bash
+apptainer build --arch arm64 metl-"${sha}"-arm64.sif docker://<registry>/metl:"${sha}"
+```
+
 Set `container_image` in the submit file to the uploaded `.sif`.
 
 ## Submitting
 
 ```bash
 condor_submit chtc/pretrain_local.sub dataset=gb1 epochs=30 run_uuid=myrun01 data_dir=/path/to/tarballs
+```
+
+## Two-node smoke test
+
+`nccl_smoke_test.sub` checks that two DGX Sparks can form a NCCL process group before running
+multi-node training. It uses a `docker://` image directly, so no `.sif` is needed; the execute
+node pulls the image's aarch64 variant. The scripts are sent with the job, so an image built
+before they existed works too. Submit from the directory holding the scripts.
+
+The two jobs are scheduled independently: node 0 hosts the torchrun rendezvous and waits up to
+an hour (`RDZV_JOIN_TIMEOUT` seconds) for node 1.
+
+```bash
+cd chtc
+condor_submit nccl_smoke_test.sub node_rank=0
+# once node 0 runs, its .out file prints "Start node 1 with: master_addr=<host> master_port=<port>"
+condor_submit nccl_smoke_test.sub node_rank=1 master_addr=<host>
+```
+
+If the hostname does not resolve from node 1, pass one of the addresses node 0 prints instead.
+Both nodes print their host, IPs, network interfaces and architecture, and run with
+`NCCL_DEBUG=INFO`. Node 0 reports the all_reduce bandwidth for a METL-Global-sized gradient
+(19.2M float32 values, 77 MB).
+
+To try it without a GPU, run two local processes with the gloo backend:
+
+```bash
+uv run torchrun --nproc-per-node 2 chtc/nccl_smoke_test.py --backend gloo
 ```
 
 ## Linting

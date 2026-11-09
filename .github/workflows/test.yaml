@@ -36,6 +36,9 @@ jobs:
         enable-cache: true
     - name: Install locked environment
       run: uv sync --frozen
+      # Two CPU processes stand in for the two nodes of the CHTC NCCL smoke test
+    - name: Distributed smoke test (gloo, CPU)
+      run: uv run torchrun --nproc-per-node 2 chtc/nccl_smoke_test.py --backend gloo --numel 1000000
       # Pretrain source model on GFP Rosetta dataset
     - name: Pretrain source METL model
       run: uv run python code/train_source_model.py @args/pretrain_avgfp_local.txt --max_epochs 5 --limit_train_batches 5 --limit_val_batches 5 --limit_test_batches 5
