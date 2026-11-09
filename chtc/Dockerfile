@@ -1,8 +1,9 @@
 # METL training image for CHTC. Build from the repo root; see chtc/README.md.
 # The PyPI CUDA 13.0 torch wheels in uv.lock bundle the CUDA libraries they need, so no CUDA
 # base image is required. The host normally supplies the NVIDIA driver libraries; the image
-# also carries CUDA forward-compatibility libcuda for hosts that do not.
+# also carries CUDA forward-compatibility libcuda and (arm64) NVML for hosts that do not.
 ARG BASE=ghcr.io/astral-sh/uv:0.13.5-python3.12-trixie-slim@sha256:9b8477a5f2e2f96fa99eaecb7680c1c4c9f527926430f3b630bfb2c3641f8f20
+ARG NVML_VERSION=580.159.03
 
 # The full PDB set lives in metl-pub, not this repo.
 FROM ${BASE} AS pdbs
@@ -31,8 +32,27 @@ ADD --checksum=sha256:046752ccb4d504badf0e3d3f1d1776849b38c18a4410b0b9237ca45386
 FROM cuda-compat-${TARGETARCH} AS cuda-compat
 RUN dpkg-deb -x /tmp/cuda-compat.deb /extract
 
+# NVML (libnvidia-ml), which NCCL requires, for the same hosts. Unlike libcuda it has no
+# forward-compatible build: it must match the kernel driver exactly, here the Sparks' 580.159.03.
+# Only the Sparks (arm64) need it, so amd64 images get an empty directory.
+FROM ${BASE} AS nvml-amd64
+RUN mkdir -p /extract/nvml
+
+FROM ${BASE} AS nvml-arm64
+ARG NVML_VERSION
+ADD --checksum=sha256:ff5c320d4205afccdf500256b648deb743f68bfbd79c7bb557bc8990546b66c2 \
+    https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/sbsa/libnvidia-compute-580_580.159.03-1ubuntu1_arm64.deb \
+    /tmp/libnvidia-compute.deb
+RUN dpkg-deb -x /tmp/libnvidia-compute.deb /tmp/driver \
+    && mkdir -p /extract/nvml \
+    && cp -P /tmp/driver/usr/lib/aarch64-linux-gnu/libnvidia-ml.so.1 \
+        "/tmp/driver/usr/lib/aarch64-linux-gnu/libnvidia-ml.so.${NVML_VERSION}" /extract/nvml/
+
+FROM nvml-${TARGETARCH} AS nvml
+
 FROM ${BASE}
 ARG GIT_SHA=unknown
+ARG NVML_VERSION
 
 LABEL org.opencontainers.image.source="https://github.com/iross/metl" \
       org.opencontainers.image.revision="${GIT_SHA}"
@@ -51,6 +71,8 @@ RUN --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     uv sync --frozen --no-install-project
 
 COPY --from=cuda-compat /extract/usr/local/cuda-13.2/compat /usr/local/cuda-13.2/compat
+COPY --from=nvml /extract/nvml /usr/local/nvidia-ml
+ENV METL_NVML_VERSION="${NVML_VERSION}"
 COPY chtc/cuda_compat_entrypoint.sh /usr/local/bin/cuda_compat_entrypoint.sh
 
 COPY . .
