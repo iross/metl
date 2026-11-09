@@ -13,7 +13,7 @@
 
 universe = docker
 if !defined image
-    image = iaross/multimetl:compat-test
+    image = iaross/multimetl:0428b08
 endif
 docker_image = $(image)
 docker_network_type = host
