@@ -1,0 +1,41 @@
+# Two-node METL source-model pretraining on DGX Sparks. The two jobs are scheduled
+# independently; see the "Multi-node pretraining" section of chtc/README.md.
+# Submit from chtc/ with processed-$(dataset).tar.gz in data_dir on the access point.
+# 1. Submit node 0; it hosts the rendezvous and waits up to an hour for node 1:
+#      condor_submit pretrain_multinode.sub node_rank=0 dataset=gb1 epochs=1 run_uuid=<id>
+# 2. Once it runs, read node 0's address from its .out file ("Start node 1 with: ..."):
+#      condor_submit pretrain_multinode.sub node_rank=1 dataset=gb1 epochs=1 run_uuid=<id> \
+#          master_addr=<host>
+# Both nodes need the same run_uuid, dataset, epochs, random_seed and master_port.
+# The training code comes from the image, so image must be built from the commit to run.
+# The Sparks run Docker; host networking exposes the rendezvous and NCCL ports to the other node.
+
+universe = docker
+if !defined image
+    image = iaross/multimetl:a8b8d53
+endif
+docker_image = $(image)
+docker_network_type = host
+
+executable = pretrain_multinode.sh
+arguments = $(node_rank) $(master_port:29500) $(master_addr:none) $(dataset) $(epochs) $(run_uuid) $(random_seed:1)
+
+should_transfer_files = YES
+transfer_input_files = $(data_dir:.)/processed-$(dataset).tar.gz
+when_to_transfer_output = ON_EXIT
+transfer_output_files = output
+stream_output = true
+stream_error = true
+
+request_disk = $(disk:20GB)
+request_memory = $(memory:32GB)
+request_cpus = $(cpus:4)
+request_gpus = 1
+
+requirements = (Arch == "aarch64")
+
+output = pretrain_multinode_$(run_uuid)_node$(node_rank)_$(Cluster).out
+error = pretrain_multinode_$(run_uuid)_node$(node_rank)_$(Cluster).err
+log = pretrain_multinode.log
+
+queue

@@ -97,6 +97,51 @@ To try it without a GPU, run two local processes with the gloo backend:
 uv run torchrun --nproc-per-node 2 chtc/nccl_smoke_test.py --backend gloo
 ```
 
+## Multi-node pretraining
+
+`pretrain_multinode.sub` runs source-model pretraining on two DGX Sparks with one GPU each,
+using the same two-job procedure as the smoke test. The training code comes from the image,
+so build and push an image from the commit you want to run and pass it as `image=`. The
+wrapper `pretrain_multinode.sh` is sent with the job.
+
+Pick a run UUID and give it, with the same dataset, epochs and seed, to both nodes:
+
+```bash
+cd chtc
+uuid=$(uuidgen | cut -c1-8)
+condor_submit pretrain_multinode.sub node_rank=0 dataset=gb1 epochs=1 run_uuid=$uuid \
+    data_dir=<dir with processed-gb1.tar.gz>
+# once node 0 runs, its .out file prints "Start node 1 with: master_addr=<host> ..."
+condor_submit pretrain_multinode.sub node_rank=1 dataset=gb1 epochs=1 run_uuid=$uuid \
+    data_dir=<dir with processed-gb1.tar.gz> master_addr=<host>
+```
+
+`dataset=global` uses `args/pretrain_global.txt`; other datasets use
+`args/pretrain_local.txt`. The tarball must hold exactly one split directory. Extra
+`train_source_model.py` arguments can be appended to `arguments` in the submit file.
+
+Each node writes under `output/node<rank>/training_logs/<uuid>/`. Only node 0 writes
+checkpoints, `metrics.csv`, `args.txt` and test metrics; node 1's directory stays empty.
+Check that the run trained one model:
+
+- both `.out` files report `World size 2 across 2 node(s), using DDP` and each rank's host;
+- each rank's `train batches` is about half a single-process run's;
+- the `parameter checksum` lines at the end of fit are identical on both nodes.
+
+Resuming a multi-node run from a checkpoint is not supported yet: node 1 has no local
+checkpoint and would restart from scratch.
+
+To try the wrapper locally on CPU, run it twice from separate directories, each holding
+`processed-<dataset>.tar.gz`, with `METL_DIR` pointing at a checkout and
+`GLOO_SOCKET_IFNAME` set to the loopback interface (`lo0` on macOS, `lo` on Linux):
+
+```bash
+METL_DIR=~/metl uv run --project ~/metl bash ~/metl/chtc/pretrain_multinode.sh \
+    0 29500 none avgfp 1 test01 1 --limit_train_batches 5
+METL_DIR=~/metl uv run --project ~/metl bash ~/metl/chtc/pretrain_multinode.sh \
+    1 29500 127.0.0.1 avgfp 1 test01 1 --limit_train_batches 5
+```
+
 ## Linting
 
 ```bash
