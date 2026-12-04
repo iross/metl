@@ -42,6 +42,29 @@ jobs:
       # Pretrain source model on GFP Rosetta dataset
     - name: Pretrain source METL model
       run: uv run python code/train_source_model.py @args/pretrain_avgfp_local.txt --max_epochs 5 --limit_train_batches 5 --limit_val_batches 5 --limit_test_batches 5
+      # Two torchrun "nodes" on one runner, each with its own log directory (no shared filesystem).
+      # Both ranks must end fit with the same parameter checksum.
+    - name: Pretrain source METL model on two simulated nodes
+      env:
+        GLOO_SOCKET_IFNAME: ${{ runner.os == 'macOS' && 'lo0' || 'lo' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        pids=()
+        for r in 0 1; do
+          uv run torchrun --nnodes 2 --nproc-per-node 1 --node-rank "$r" \
+            --master-addr 127.0.0.1 --master-port 29500 \
+            code/train_source_model.py @args/pretrain_avgfp_local.txt --uuid ci2node \
+            --log_dir_base "output/two_node/node$r" --num_cpus 0 --enable_progress_bar false \
+            --max_epochs 2 --limit_train_batches 5 --limit_val_batches 5 --limit_test_batches 5 \
+            > "node$r.log" 2>&1 &
+          pids+=($!)
+        done
+        for p in "${pids[@]}"; do wait "$p" || { tail -50 node0.log node1.log; exit 1; }; done
+        grep -h "parameter checksum" node0.log node1.log
+        test "$(grep -h 'parameter checksum' node0.log node1.log | awk '{print $NF}' | sort -u | wc -l)" -eq 1
+        test -f output/two_node/node0/ci2node/version_0/metrics.txt
+        test ! -e output/two_node/node1/ci2node/version_0
       # Finetune target model on GFP DMS dataset
     - name: Finetune target METL model
       run: uv run python code/train_target_model.py @args/finetune_avgfp_local.txt --enable_progress_bar false --enable_simple_progress_messages --max_epochs 50 --unfreeze_backbone_at_epoch 25

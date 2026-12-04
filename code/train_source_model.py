@@ -4,6 +4,7 @@ import os
 import sys
 import warnings
 from argparse import ArgumentParser
+from dataclasses import dataclass
 from datetime import timedelta
 from os.path import basename, isfile, join
 from typing import Union
@@ -18,6 +19,7 @@ from lightning.pytorch.callbacks import (
     RichModelSummary,
 )
 from lightning.pytorch.loggers import CSVLogger, WandbLogger
+from lightning.pytorch.plugins.environments import TorchElasticEnvironment
 from lightning.pytorch.strategies import DDPStrategy
 
 try:
@@ -26,6 +28,7 @@ try:
     from .training_utils import (
         BestMetricLogger,
         CondorStopping,
+        DistributedRunInfo,
         batch_limit,
         str_to_bool,
         create_log_dir,
@@ -40,6 +43,7 @@ except ImportError:
     from training_utils import (
         BestMetricLogger,
         CondorStopping,
+        DistributedRunInfo,
         batch_limit,
         str_to_bool,
         create_log_dir,
@@ -164,7 +168,7 @@ def init_loggers(
     use_wandb: bool,
     wandb_online: bool,
     wandb_project: str,
-    version: int,
+    version: Union[int, None],
 ) -> Union[tuple[WandbLogger, CSVLogger], CSVLogger]:
     # set up loggers for training
     csv_logger = CSVLogger(save_dir=log_dir, name="", version=version)
@@ -202,69 +206,131 @@ def get_encoding(args):
     return encoding
 
 
-def main(args):
-    # random seed
-    pl.seed_everything(args.random_seed)
+@dataclass(frozen=True)
+class DistributedConfig:
+    """Where this process sits in the run, before the Trainer exists.
 
-    # GPU and distributed training config
-    # auto accelerator will automatically use GPU if available, CPU otherwise
-    # auto devices will automatically use the max available GPU and CPU
-    # only thing I'm not sure about is strategy, so I explicitly set it to DDP if using more than one GPU
-    if torch.cuda.is_available():
-        accelerator = "gpu"
-    else:
-        accelerator = "cpu"
-    devices = "auto"
-    strategy = None
-    if torch.cuda.device_count() > 1:
-        print(
-            "Detected {} CUDA devices, setting strategy to DDP".format(
-                torch.cuda.device_count()
-            )
+    Attributes:
+        global_rank: rank of this process across all nodes.
+        world_size: total number of training processes across all nodes.
+        devices: value for Trainer(devices=...).
+        num_nodes: value for Trainer(num_nodes=...).
+        torchrun: True when every process was started by torchrun, False when Lightning
+            starts the local ranks > 0 itself.
+    """
+
+    global_rank: int
+    world_size: int
+    devices: Union[int, str]
+    num_nodes: int
+    torchrun: bool
+
+    @property
+    def is_distributed(self) -> bool:
+        return self.world_size > 1
+
+    @property
+    def requires_uuid(self) -> bool:
+        # local rank 0 hands the run UUID to the ranks Lightning starts on the same node.
+        # torchrun ranks and ranks on other nodes have no such handoff: they find the
+        # log directory from --uuid on their own filesystem
+        return self.is_distributed and (self.torchrun or self.num_nodes > 1)
+
+
+def get_distributed_config(num_nodes: int, accelerator: str) -> DistributedConfig:
+    """Determine rank and world size from torchrun's environment, or from num_nodes.
+
+    Under torchrun, WORLD_SIZE and LOCAL_WORLD_SIZE define the run and num_nodes is
+    ignored. Otherwise Lightning launches one process per local GPU on each of num_nodes.
+    """
+    if TorchElasticEnvironment.detect():
+        world_size = int(os.environ["WORLD_SIZE"])
+        local_world_size = int(os.environ["LOCAL_WORLD_SIZE"])
+        return DistributedConfig(
+            global_rank=int(os.environ["RANK"]),
+            world_size=world_size,
+            devices=local_world_size,
+            num_nodes=world_size // local_world_size,
+            torchrun=True,
         )
-        strategy = "ddp"
 
-    # set up log directory & save the args file to it, only on rank 0
-    if os.getenv("LOCAL_RANK", "0") == "0":
-        # get the uuid and log directory for this run
+    local_devices = torch.cuda.device_count() if accelerator == "gpu" else 1
+    node_rank = int(os.getenv("NODE_RANK", "0"))
+    local_rank = int(os.getenv("LOCAL_RANK", "0"))
+    return DistributedConfig(
+        global_rank=node_rank * local_devices + local_rank,
+        world_size=num_nodes * local_devices,
+        devices="auto",
+        num_nodes=num_nodes,
+        torchrun=False,
+    )
+
+
+def setup_log_dir(
+    args, dist: DistributedConfig
+) -> tuple[str, str, Union[int, None], Union[str, None]]:
+    """Find or create this run's log directory.
+
+    Global rank 0 creates the UUID, the version directory and args.txt. Ranks started by
+    Lightning on rank 0's node read them from rank 0's environment. All other ranks derive
+    the log directory from --uuid on their own filesystem and get no version directory,
+    because only global rank 0 writes logs.
+
+    Returns:
+        (uuid, log_dir, version, log_dir_version); the last two are None on ranks that
+        never write logs.
+    """
+    if dist.global_rank == 0:
         my_uuid, log_dir = create_log_dir(args.log_dir_base, args.uuid)
-
-        # get the version and version log directory for this run
-        # the version log directory is contained within the main log directory
-        # the version number starts at 0 on the first run for this UUID
         # a new version is created every time this model UUID run is restarted
         version, log_dir_version = create_log_dir_version(log_dir)
-
-        # set environment variables just in case we are running in DDP
-        # the other ranks will get these values from the environment instead of
+        utils.save_args(
+            vars(args), join(log_dir_version, "args.txt"), ignore=["cluster", "process"]
+        )
+        # Lightning's launcher re-runs this script for local ranks > 0 with this environment
         os.environ["PL_LOG_DIR"] = log_dir
         os.environ["PL_UUID"] = my_uuid
         os.environ["PL_VERSION"] = str(version)
         os.environ["PL_LOG_DIR_VERSION"] = log_dir_version
+        return my_uuid, log_dir, version, log_dir_version
 
-        utils.save_args(
-            vars(args), join(log_dir_version, "args.txt"), ignore=["cluster", "process"]
+    if "PL_UUID" in os.environ:
+        return (
+            os.environ["PL_UUID"],
+            os.environ["PL_LOG_DIR"],
+            int(os.environ["PL_VERSION"]),
+            os.environ["PL_LOG_DIR_VERSION"],
         )
 
-    elif (
-        "PL_LOG_DIR" in os.environ
-        and "PL_UUID" in os.environ
-        and "PL_VERSION" in os.environ
-        and "PL_LOG_DIR_VERSION" in os.environ
-    ):
-        # executing on non-rank 0, get the log directory and uuid from environment variables
-        log_dir = os.environ["PL_LOG_DIR"]
-        my_uuid = os.environ["PL_UUID"]
-        version = int(os.environ["PL_VERSION"])
-        log_dir_version = os.environ["PL_LOG_DIR_VERSION"]
-    else:
-        # executing on non-rank 0, but expected environment variables are not set
+    if args.uuid is None:
         raise ValueError(
-            "PL_LOG_DIR or PL_UUID or PL_VERSION or PL_LOG_DIR_VERSION"
-            " environment variables not set on rank {}".format(
-                os.getenv("LOCAL_RANK", "0")
-            )
+            f"rank {dist.global_rank} has no run UUID: PL_LOG_DIR/PL_UUID are not set by "
+            "rank 0 and --uuid was not given. Pass the same --uuid to every node."
         )
+    my_uuid, log_dir = create_log_dir(args.log_dir_base, args.uuid)
+    return my_uuid, log_dir, None, None
+
+
+def main(args):
+    # random seed
+    pl.seed_everything(args.random_seed)
+
+    accelerator = "gpu" if torch.cuda.is_available() else "cpu"
+    dist = get_distributed_config(args.num_nodes, accelerator)
+    if dist.requires_uuid and args.uuid is None:
+        sys.exit(
+            f"Multi-node runs need a run UUID shared by all nodes (world size {dist.world_size}, "
+            f"{dist.num_nodes} node(s), torchrun={dist.torchrun}). Pass --uuid <id> with the "
+            "same value on every node."
+        )
+    strategy = "ddp" if dist.is_distributed else None
+    if strategy == "ddp":
+        print(
+            f"World size {dist.world_size} across {dist.num_nodes} node(s), using DDP",
+            flush=True,
+        )
+
+    my_uuid, log_dir, version, log_dir_version = setup_log_dir(args, dist)
 
     # are we resuming from checkpoint, and if so, what is the checkpoint path
     # assumes the latest checkpoint is called last.ckpt saved in the checkpoints directory
@@ -313,6 +379,7 @@ def main(args):
         BestMetricLogger(metric="val_loss", mode="min"),
         RichModelSummary(max_depth=-1),
         LearningRateMonitor(),
+        DistributedRunInfo(),
     ]
 
     if args.early_stopping:
@@ -366,7 +433,7 @@ def main(args):
         callbacks=callbacks,
         logger=loggers,
         accelerator=accelerator,
-        devices=devices,
+        devices=dist.devices,
         strategy=trainer_strategy if trainer_strategy is not None else "auto",
         use_distributed_sampler=False,
         max_epochs=args.max_epochs,
@@ -378,7 +445,7 @@ def main(args):
         limit_train_batches=getattr(args, "limit_train_batches", 1.0),
         limit_val_batches=getattr(args, "limit_val_batches", 1.0),
         limit_test_batches=getattr(args, "limit_test_batches", 1.0),
-        num_nodes=getattr(args, "num_nodes", 1),
+        num_nodes=dist.num_nodes,
         num_sanity_val_steps=getattr(args, "num_sanity_val_steps", 2),
         log_every_n_steps=getattr(args, "log_every_n_steps", 50),
         val_check_interval=getattr(args, "val_check_interval", 1.0),
@@ -597,7 +664,7 @@ if __name__ == "__main__":
         "--num_nodes",
         type=int,
         default=1,
-        help="number of nodes for distributed training",
+        help="number of nodes for distributed training (ignored under torchrun, which sets it)",
     )
     parser.add_argument(
         "--num_sanity_val_steps", type=int, default=2, help="number of sanity val steps"

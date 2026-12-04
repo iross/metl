@@ -1,7 +1,9 @@
 """shared utilities for training source and target models"""
 
+import hashlib
 import math
 import os
+import socket
 import warnings
 from argparse import ArgumentParser, ArgumentTypeError
 from functools import partial
@@ -596,6 +598,53 @@ def plot_losses_source_model(log_dir):
 
     fig.savefig(join(out_dir, "losses.png"), dpi=150)
     plt.close(fig)
+
+
+def parameter_checksum(module: torch.nn.Module) -> str:
+    """SHA-256 of a module's parameters, in name order, as raw bytes."""
+    digest = hashlib.sha256()
+    for name, param in sorted(module.named_parameters()):
+        digest.update(name.encode())
+        digest.update(
+            param.detach().cpu().contiguous().view(torch.uint8).numpy().tobytes()
+        )
+    return digest.hexdigest()
+
+
+class DistributedRunInfo(Callback):
+    """Prints per-rank evidence that all ranks train one model together.
+
+    Every rank prints its global rank, world size and hostname at setup, its number of
+    training batches at the start of each epoch, and a checksum of its parameters at the
+    end of fit. In a correct DDP run the batch counts are ~1/world_size of a single-process
+    run and the checksums are identical on every rank.
+    """
+
+    def _print(self, trainer: "pl.Trainer", message: str) -> None:
+        print(
+            f"[rank {trainer.global_rank}/{trainer.world_size} {socket.gethostname()}] {message}",
+            flush=True,
+        )
+
+    def setup(
+        self, trainer: "pl.Trainer", pl_module: "pl.LightningModule", stage: str
+    ) -> None:
+        self._print(trainer, f"setup stage={stage} node_rank={trainer.node_rank}")
+
+    def on_train_epoch_start(
+        self, trainer: "pl.Trainer", pl_module: "pl.LightningModule"
+    ) -> None:
+        self._print(
+            trainer,
+            f"epoch {trainer.current_epoch} train batches={trainer.num_training_batches}",
+        )
+
+    def on_fit_end(
+        self, trainer: "pl.Trainer", pl_module: "pl.LightningModule"
+    ) -> None:
+        self._print(
+            trainer, f"parameter checksum sha256={parameter_checksum(pl_module)}"
+        )
 
 
 class CondorStopping(Callback):
