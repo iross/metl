@@ -34,7 +34,13 @@ request_memory = $(memory:32GB)
 request_cpus = $(cpus:4)
 request_gpus = 1
 
-requirements = (Arch == "aarch64")
+# Node 0 hosts the rendezvous and must accept incoming connections from node 1. As of
+# 2026-12-07 dgx-spark2 drops incoming connections other than ssh and HTCondor, so node 0
+# runs on dgx-spark1 unless node0_machine=<hostname> is given.
+if !defined node0_machine
+    node0_machine = dgx-spark1.chtc.wisc.edu
+endif
+requirements = (Arch == "aarch64") && ($(node_rank) != 0 || Machine == "$(node0_machine)")
 
 output = pretrain_multinode_$(run_uuid)_node$(node_rank)_$(Cluster).out
 error = pretrain_multinode_$(run_uuid)_node$(node_rank)_$(Cluster).err
