@@ -4,6 +4,7 @@
 # node 1. Node 1 needs node 0's address, which node 0 prints at startup.
 # processed-<dataset>.tar.gz must be in the job sandbox on both nodes. dataset=global uses
 # args/pretrain_global.txt; any other dataset uses args/pretrain_local.txt.
+# SPLIT_NAME selects a directory under <dataset>/splits; it may be unset when there is only one.
 # Extra arguments are passed to train_source_model.py.
 set -euo pipefail
 
@@ -47,8 +48,17 @@ rm "processed-${dataset}.tar.gz"
 
 shopt -s nullglob
 split_dirs=("${dataset}"/splits/*/)
-if [ ${#split_dirs[@]} -ne 1 ]; then
-    echo "expected exactly one split dir in ${dataset}/splits, found ${#split_dirs[@]}" >&2
+if [ -n "${SPLIT_NAME:-}" ]; then
+    split_dir="${dataset}/splits/${SPLIT_NAME}"
+elif [ ${#split_dirs[@]} -eq 1 ]; then
+    split_dir=${split_dirs[0]%/}
+else
+    split_dir=""
+fi
+if [ -z "${split_dir}" ] || [ ! -d "${split_dir}" ]; then
+    echo "choose a split with SPLIT_NAME (submit file: split=<name>);" \
+        "found in ${dataset}/splits:" >&2
+    for d in "${split_dirs[@]}"; do echo "  $(basename "${d}")" >&2; done
     exit 1
 fi
 
@@ -74,7 +84,7 @@ torchrun \
     --rdzv-conf "timeout=${RDZV_JOIN_TIMEOUT:-3600}" \
     "${metl_dir}/code/train_source_model.py" "@${args_file}" \
     --ds_fn "${PWD}/${dataset}/${dataset}.db" \
-    --split_dir "${PWD}/${split_dirs[0]%/}" \
+    --split_dir "${PWD}/${split_dir}" \
     --max_epochs "${epochs}" \
     --uuid "${run_uuid}" \
     --random_seed "${random_seed}" \

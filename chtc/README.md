@@ -117,7 +117,8 @@ condor_submit pretrain_multinode.sub node_rank=1 dataset=gb1 epochs=1 run_uuid=$
 ```
 
 `dataset=global` uses `args/pretrain_global.txt`; other datasets use
-`args/pretrain_local.txt`. The tarball must hold exactly one split directory. Extra
+`args/pretrain_local.txt`. If the tarball holds more than one directory under `splits/`,
+add `split=<name>` to both submits; without it the job lists the splits it found and exits. Extra
 `train_source_model.py` arguments can be appended to `arguments` in the submit file.
 
 Each node writes under `output/node<rank>/training_logs/<uuid>/`. Only node 0 writes
