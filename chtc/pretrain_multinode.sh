@@ -4,7 +4,8 @@
 # node 1. Node 1 needs node 0's address, which node 0 prints at startup.
 # processed-<dataset>.tar.gz must be in the job sandbox on both nodes. dataset=global uses
 # args/pretrain_global.txt; any other dataset uses args/pretrain_local.txt.
-# SPLIT_NAME selects a directory under <dataset>/splits; it may be unset when there is only one.
+# Training uses the first <dataset>/splits/standard_* directory in sorted order, so both nodes
+# pick the same split.
 # Extra arguments are passed to train_source_model.py.
 set -euo pipefail
 
@@ -47,20 +48,13 @@ tar -xzf "processed-${dataset}.tar.gz" -C "${dataset}" --strip-components=1
 rm "processed-${dataset}.tar.gz"
 
 shopt -s nullglob
-split_dirs=("${dataset}"/splits/*/)
-if [ -n "${SPLIT_NAME:-}" ]; then
-    split_dir="${dataset}/splits/${SPLIT_NAME}"
-elif [ ${#split_dirs[@]} -eq 1 ]; then
-    split_dir=${split_dirs[0]%/}
-else
-    split_dir=""
-fi
-if [ -z "${split_dir}" ] || [ ! -d "${split_dir}" ]; then
-    echo "choose a split with SPLIT_NAME (submit file: split=<name>);" \
-        "found in ${dataset}/splits:" >&2
-    for d in "${split_dirs[@]}"; do echo "  $(basename "${d}")" >&2; done
+split_dirs=("${dataset}"/splits/standard_*/)
+if [ ${#split_dirs[@]} -eq 0 ]; then
+    echo "no standard_* split directory in ${dataset}/splits" >&2
     exit 1
 fi
+split_dir=${split_dirs[0]%/}
+echo "Using split ${split_dir}"
 
 if [ "${dataset}" = global ]; then
     args_file="${metl_dir}/args/pretrain_global.txt"

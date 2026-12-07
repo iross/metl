@@ -20,9 +20,6 @@ docker_network_type = host
 executable = pretrain_multinode.sh
 arguments = $(node_rank) $(master_port:29500) $(master_addr:none) $(dataset) $(epochs) $(run_uuid) $(random_seed:1)
 
-# split=<name> picks one of the tarball's splits/ directories; needed when there is more than one
-environment = "SPLIT_NAME=$(split:)"
-
 should_transfer_files = YES
 transfer_input_files = $(data_dir:.)/processed-$(dataset).tar.gz
 when_to_transfer_output = ON_EXIT
