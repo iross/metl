@@ -104,16 +104,16 @@ using the same two-job procedure as the smoke test. The training code comes from
 so build and push an image from the commit you want to run and pass it as `image=`. The
 wrapper `pretrain_multinode.sh` is sent with the job.
 
-Pick a run UUID and give it, with the same dataset, epochs and seed, to both nodes:
+Submit node 0 with a new run UUID. Once it runs, its `.out` file prints the full
+`condor_submit` command for node 1 (same UUID, dataset, epochs, seed, data_dir and image, plus
+node 0's address); run that command from the same directory:
 
 ```bash
 cd chtc
 uuid=$(uuidgen | cut -c1-8)
 condor_submit pretrain_multinode.sub node_rank=0 dataset=gb1 epochs=1 run_uuid=$uuid \
     data_dir=<dir with processed-gb1.tar.gz>
-# once node 0 runs, its .out file prints "Start node 1 with: master_addr=<host> ..."
-condor_submit pretrain_multinode.sub node_rank=1 dataset=gb1 epochs=1 run_uuid=$uuid \
-    data_dir=<dir with processed-gb1.tar.gz> master_addr=<host>
+grep -A1 "Start node 1" pretrain_multinode_${uuid}_node0_*.out
 ```
 
 `dataset=global` uses `args/pretrain_global.txt`; other datasets use

@@ -3,9 +3,8 @@
 # Submit from chtc/ with processed-$(dataset).tar.gz in data_dir on the access point.
 # 1. Submit node 0; it hosts the rendezvous and waits up to an hour for node 1:
 #      condor_submit pretrain_multinode.sub node_rank=0 dataset=gb1 epochs=1 run_uuid=<id>
-# 2. Once it runs, read node 0's address from its .out file ("Start node 1 with: ..."):
-#      condor_submit pretrain_multinode.sub node_rank=1 dataset=gb1 epochs=1 run_uuid=<id> \
-#          master_addr=<host>
+# 2. Once it runs, its .out file prints the full condor_submit command for node 1
+#    ("Start node 1 with: ..."); run it from the same directory.
 # Both nodes need the same run_uuid, dataset, epochs, random_seed and master_port.
 # The training code comes from the image, so image must be built from the commit to run.
 # The Sparks run Docker; host networking exposes the rendezvous and NCCL ports to the other node.
@@ -19,6 +18,9 @@ docker_network_type = host
 
 executable = pretrain_multinode.sh
 arguments = $(node_rank) $(master_port:29500) $(master_addr:none) $(dataset) $(epochs) $(run_uuid) $(random_seed:1)
+
+# lets node 0 print the complete condor_submit command for node 1
+environment = "SUBMIT_DATA_DIR=$(data_dir:.) SUBMIT_IMAGE=$(image)"
 
 should_transfer_files = YES
 transfer_input_files = $(data_dir:.)/processed-$(dataset).tar.gz

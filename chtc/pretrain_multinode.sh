@@ -39,8 +39,11 @@ echo "METL image revision: ${METL_GIT_SHA:-unknown}"
 echo "node_rank=${node_rank} host=$(hostname) arch=$(uname -m) run_uuid=${run_uuid}"
 if command -v nvidia-smi >/dev/null; then nvidia-smi; fi
 if [ "${node_rank}" = 0 ]; then
-    echo "Start node 1 with: master_addr=${master_addr} master_port=${master_port}" \
-        "run_uuid=${run_uuid}"
+    # SUBMIT_DATA_DIR and SUBMIT_IMAGE are set by pretrain_multinode.sub
+    echo "Start node 1 with:"
+    echo "  condor_submit pretrain_multinode.sub node_rank=1 master_addr=${master_addr}" \
+        "master_port=${master_port} run_uuid=${run_uuid} dataset=${dataset} epochs=${epochs}" \
+        "random_seed=${random_seed} data_dir=${SUBMIT_DATA_DIR:-.} image=${SUBMIT_IMAGE:-unknown}"
 fi
 
 mkdir -p "${dataset}"
