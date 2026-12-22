@@ -1,6 +1,7 @@
 #!/bin/bash
 # Pretrain a METL-Local model on a Rosetta dataset transferred into the job sandbox
-# as processed-<dataset>.tar.gz. Extra arguments are passed to train_source_model.py.
+# as processed-<dataset>.tar.gz, using the first splits/standard_* directory in sorted order.
+# Extra arguments are passed to train_source_model.py.
 set -euo pipefail
 
 usage() {
@@ -23,17 +24,19 @@ mkdir -p "${dataset}"
 tar -xzf "processed-${dataset}.tar.gz" -C "${dataset}" --strip-components=1
 
 shopt -s nullglob
-split_dirs=("${dataset}"/splits/*/)
-if [ ${#split_dirs[@]} -ne 1 ]; then
-    echo "expected exactly one split dir in ${dataset}/splits, found ${#split_dirs[@]}" >&2
+split_dirs=("${dataset}"/splits/standard_*/)
+if [ ${#split_dirs[@]} -eq 0 ]; then
+    echo "no standard_* split directory in ${dataset}/splits" >&2
     exit 1
 fi
+split_dir=${split_dirs[0]%/}
+echo "Using split ${split_dir}"
 
 ln -sfn "${metl_dir}/data" data
 
 python "${metl_dir}/code/train_source_model.py" "@${metl_dir}/args/pretrain_local.txt" \
     --ds_fn "${PWD}/${dataset}/${dataset}.db" \
-    --split_dir "${PWD}/${split_dirs[0]%/}" \
+    --split_dir "${PWD}/${split_dir}" \
     --max_epochs "${epochs}" \
     --uuid "${run_uuid}" \
     --random_seed "${random_seed}" \
