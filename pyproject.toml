@@ -58,3 +58,15 @@ torchvision = [{ index = "pytorch-cu130", marker = "sys_platform == 'linux'" }]
 name = "pytorch-cu130"
 url = "https://download.pytorch.org/whl/cu130"
 explicit = true
+
+[tool.pytest.ini_options]
+pythonpath = ["code"]
+testpaths = ["tests"]
+# anyio's plugin (a transitive dependency) uses a name deprecated in pytest 9
+addopts = "-p no:anyio"
+filterwarnings = [
+    "error",
+    # tests use tiny in-memory datasets on the CPU on purpose
+    "ignore:.*does not have many workers",
+    "ignore:GPU available but not used",
+]

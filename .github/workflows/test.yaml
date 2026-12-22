@@ -36,6 +36,8 @@ jobs:
         enable-cache: true
     - name: Install locked environment
       run: uv sync --frozen
+    - name: Unit tests
+      run: uv run --frozen --with pytest==9.2.0 pytest -q
       # Two CPU processes stand in for the two nodes of the CHTC NCCL smoke test
     - name: Distributed smoke test (gloo, CPU)
       run: uv run torchrun --nproc-per-node 2 chtc/nccl_smoke_test.py --backend gloo --numel 1000000

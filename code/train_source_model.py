@@ -24,6 +24,7 @@ from lightning.pytorch.strategies import DDPStrategy
 
 try:
     from . import models, tasks, utils
+    from .chirp import ChirpProgressCallback
     from .datamodules import RosettaDataModule
     from .training_utils import (
         BestMetricLogger,
@@ -39,6 +40,7 @@ except ImportError:
     import models
     import tasks
     import utils
+    from chirp import ChirpProgressCallback
     from datamodules import RosettaDataModule
     from training_utils import (
         BestMetricLogger,
@@ -398,6 +400,9 @@ def main(args):
         )
         callbacks.append(condor_stopping_callback)
 
+    if args.chirp_interval > 0:
+        callbacks.append(ChirpProgressCallback(interval=args.chirp_interval))
+
     # checkpoints
     checkpoint_callback = ModelCheckpoint(
         dirpath=join(log_dir, "checkpoints"),
@@ -581,6 +586,12 @@ if __name__ == "__main__":
         "--condor_checkpoint_every_n_epochs",
         help="how often to perform a condor checkpoint (exit with code 85)",
         type=int,
+        default=0,
+    )
+    parser.add_argument(
+        "--chirp_interval",
+        help="seconds between progress reports to the HTCondor access point (0 disables them)",
+        type=float,
         default=0,
     )
 

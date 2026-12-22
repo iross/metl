@@ -1,5 +1,6 @@
 # Pretrain a METL-Local model on CHTC.
 #   condor_submit chtc/pretrain_local.sub dataset=gb1 epochs=30 run_uuid=$(uuidgen | cut -c1-8)
+# Pass more train_source_model.py arguments with extra_args, e.g. 'extra_args=--chirp_interval 60'.
 # processed-$(dataset).tar.gz must be in data_dir on the access point.
 # Point container_image at the .sif built for the commit you want to run (see chtc/README.md).
 
@@ -8,7 +9,7 @@ container_image = osdf:///ospool/ap40/data/ian.ross/metl.sif
 
 executable = /workspace/metl/chtc/pretrain_local.sh
 transfer_executable = false
-arguments = $(epochs:30) $(run_uuid:$(Cluster)) $(random_seed:1) $(dataset:gb1)
+arguments = $(epochs:30) $(run_uuid:$(Cluster)) $(random_seed:1) $(dataset:gb1) $(extra_args:)
 
 should_transfer_files = YES
 when_to_transfer_output = ON_EXIT_OR_EVICT

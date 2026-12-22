@@ -69,6 +69,26 @@ Set `container_image` in the submit file to the uploaded `.sif`.
 condor_submit chtc/pretrain_local.sub dataset=gb1 epochs=30 run_uuid=myrun01 data_dir=/path/to/tarballs
 ```
 
+### Watching progress from the access point
+
+`--chirp_interval <seconds>` makes pretraining report its progress as job attributes through
+[Chirp](https://htcondor.readthedocs.io/en/latest/man-pages/condor_chirp.html):
+
+```bash
+condor_submit chtc/pretrain_local.sub dataset=gb1 epochs=30 run_uuid=myrun01 \
+    data_dir=/path/to/tarballs 'extra_args=--chirp_interval 60'
+condor_q <cluster> -af:h ChirpEpoch ChirpMaxEpochs ChirpBatch ChirpBatchesPerEpoch \
+    ChirpTrainLoss ChirpValLoss
+```
+
+`ChirpEpoch` counts from 0. `ChirpTrainLoss` is the loss of the latest reported batch, and
+`ChirpValLoss` appears after the first validation. HTCondor forwards the values with its own
+periodic job updates, so `condor_q` can lag the job by several minutes. The start and end of
+training are also written to the job's event log.
+
+If Chirp cannot be reached, the job warns once in `.err` and trains normally. Containers that
+HTCondor runs with Docker can only reach it with `docker_network_type = host`.
+
 ## Two-node smoke test
 
 `nccl_smoke_test.sub` checks that two DGX Sparks can form a NCCL process group before running
